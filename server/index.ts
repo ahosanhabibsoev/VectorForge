@@ -292,7 +292,7 @@ app.get('/api/jobs/:jobId/source', async (req, res) => {
     res.status(404).end();
     return;
   }
-  res.sendFile(path.resolve(job.originalPath));
+  res.sendFile(path.resolve(job.originalPath), { dotfiles: 'allow' });
 });
 
 app.get('/api/batches/:batchId/files/:folder/:filename', (req, res) => {
@@ -302,23 +302,23 @@ app.get('/api/batches/:batchId/files/:folder/:filename', (req, res) => {
     res.status(400).end();
     return;
   }
-  const target = path.join(baseOutputDir, batchId, folder, filename);
+  const target = path.resolve(baseOutputDir, batchId, folder, filename);
   if (!existsSync(target)) {
     res.status(404).end();
     return;
   }
   if (req.query.download === '1') {
-    res.download(target, filename);
+    res.download(target, filename, { dotfiles: 'allow' });
   } else {
-    res.sendFile(path.resolve(target));
+    res.sendFile(target, { dotfiles: 'allow' });
   }
 });
 
 // Serve built production UI
 if (existsSync(distDir)) {
-  app.use(express.static(distDir));
+  app.use(express.static(distDir, { dotfiles: 'allow' }));
   app.get(/^\/(?!api\/).*/, (_req, res) => {
-    res.sendFile(path.join(distDir, 'index.html'));
+    res.sendFile(path.join(distDir, 'index.html'), { dotfiles: 'allow' });
   });
 }
 
