@@ -18,10 +18,13 @@ import {
   XCircle,
   SkipForward,
   RefreshCw,
+  Download,
 } from 'lucide-react';
 import type { BatchSummary, ConcurrencyMode, VectorJob } from '../shared/types.js';
 import type { AppMeta } from './api.js';
 import { api } from './api.js';
+import type { DownloadFormat } from './download.js';
+import { downloadBatchFiles, downloadSingleFile } from './download.js';
 import { ComparisonModal } from './components/ComparisonModal.js';
 import { SettingsPanel } from './components/SettingsPanel.js';
 import { SheetLayoutPanel } from './components/SheetLayoutPanel.js';
@@ -53,12 +56,55 @@ export default function App() {
   const [folderInput, setFolderInput] = useState('');
   const [recursive, setRecursive] = useState(false);
   const [showFolderBox, setShowFolderBox] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<'svg' | 'eps' | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const flash = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3800);
+  };
+
+  const handleSingleDownload = async (url: string, filename: string, format: DownloadFormat) => {
+    const res = await downloadSingleFile(url, filename, format);
+    if (res.status === 'saved') flash(`Saved ${filename}.`);
+    else if (res.status === 'fallback') flash(`Downloading ${filename}...`);
+    else if (res.status === 'error') flash(`Download failed: ${res.error}`);
+  };
+
+  const handleBatchDownload = async (targetJobs: VectorJob[], format: 'svg' | 'eps') => {
+    const items = targetJobs
+      .map((j) => {
+        const url = format === 'eps' ? j.outputs.epsUrl : j.outputs.svgUrl;
+        return url ? { url, filename: `${j.safeBaseName}.${format}`, jobId: j.id } : null;
+      })
+      .filter((item): item is { url: string; filename: string; jobId: string } => item !== null);
+
+    if (items.length === 0) {
+      flash(`No ${format.toUpperCase()} files available to download.`);
+      return;
+    }
+
+    setExportingFormat(format);
+    try {
+      const res = await downloadBatchFiles(items, format, (done, total) => {
+        setToast(`Saving ${format.toUpperCase()} files (${done}/${total})...`);
+      });
+      if (res.status === 'saved') {
+        const folderLabel = res.folderName ? ` to "${res.folderName}"` : '';
+        flash(
+          res.error
+            ? `Saved ${res.count}/${items.length} ${format.toUpperCase()} file(s)${folderLabel}. (${res.error})`
+            : `Saved ${res.count} ${format.toUpperCase()} file(s)${folderLabel}!`,
+        );
+      } else if (res.status === 'fallback') {
+        flash(`Downloaded ${res.count} ${format.toUpperCase()} file(s) as a ZIP archive.`);
+      } else if (res.status === 'error') {
+        flash(`Batch download failed: ${res.error}`);
+      }
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   useEffect(() => {
@@ -70,7 +116,7 @@ export default function App() {
       try {
         setBatch(JSON.parse(ev.data) as BatchSummary);
       } catch {
-        // ignore parse glitch
+        // ignore
       }
     };
     return () => es.close();
@@ -105,6 +151,11 @@ export default function App() {
   const unresolvedDupCount = (batch?.duplicates ?? []).filter((d) => !d.resolvedAction).length;
   const isRunning = batch?.status === 'running';
   const isPaused = batch?.status === 'paused';
+
+  const epsReadyJobs = useMemo(() => jobs.filter((j) => Boolean(j.outputs.epsUrl)), [jobs]);
+  const svgReadyJobs = useMemo(() => jobs.filter((j) => Boolean(j.outputs.svgUrl)), [jobs]);
+  const selectedEpsJobs = useMemo(() => epsReadyJobs.filter((j) => selectedIds.has(j.id)), [epsReadyJobs, selectedIds]);
+  const selectedSvgJobs = useMemo(() => svgReadyJobs.filter((j) => selectedIds.has(j.id)), [svgReadyJobs, selectedIds]);
 
   const handleUpload = async (files: FileList | File[]) => {
     if (!files.length) return;
@@ -159,7 +210,7 @@ export default function App() {
         if (e.dataTransfer.files?.length) handleUpload(e.dataTransfer.files);
       }}
     >
-      {/* Top Bar */}
+      {/* Header */}
       <header className="topbar">
         <div className="brand">
           <div className="brand-logo" style={{ padding: 0, overflow: 'hidden', background: 'transparent' }}>
@@ -213,7 +264,7 @@ export default function App() {
             <option value="4">4 Workers</option>
             <option value="auto">Auto Workers</option>
           </select>
-          <button className="btn" onClick={() => api.openFolder().then(() => flash('Opened output folder in Explorer.'))}>
+          <button className="btn" onClick={() => api.openFolder().then(() => flash('Opened output folder.'))}>
             <FolderOpen size={14} /> Output Folder
           </button>
           <button className="btn" onClick={() => api.newBatch().then((s) => { setBatch(s); setSelectedIds(new Set()); flash('Started a fresh batch.'); })} disabled={isRunning}>
@@ -222,7 +273,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* KPI Strip */}
+      {/* Summary metrics */}
       <section className="kpi-strip">
         <div className="kpi"><div className="kpi-label">Total Imported</div><div className="kpi-val">{batch?.totalImported ?? 0}</div></div>
         <div className="kpi"><div className="kpi-label">Waiting / Ready</div><div className="kpi-val">{batch?.waitingCount ?? 0}</div></div>
@@ -246,10 +297,10 @@ export default function App() {
         <div className="alert alert-info"><span>{toast}</span></div>
       )}
 
-      {/* Main Split Workspace */}
+      {/* Workspace */}
       <div className="main-area">
         <main className="workspace">
-          {/* Dropzone / Input Actions */}
+          {/* File import bar */}
           <div className={`dropzone-bar ${dragging ? 'dragging' : ''}`}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <Upload size={18} color="#38bdf8" />
@@ -314,7 +365,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Search / Filter / Sort / Bulk Selection Toolbar */}
+          {/* Filters & bulk actions */}
           <div className="toolbar">
             <div className="toolbar-group">
               <input className="input" placeholder="Search filename..." value={search} onChange={(e) => setSearch(e.target.value)} style={{ width: 170 }} />
@@ -351,6 +402,26 @@ export default function App() {
               </button>
               {selectedIds.size > 0 && (
                 <>
+                  {selectedEpsJobs.length > 0 && (
+                    <button
+                      className="btn btn-sm btn-success"
+                      disabled={exportingFormat !== null}
+                      title="Download selected EPS files to a chosen folder"
+                      onClick={() => handleBatchDownload(selectedEpsJobs, 'eps')}
+                    >
+                      <Download size={12} /> EPS ({selectedEpsJobs.length})
+                    </button>
+                  )}
+                  {selectedSvgJobs.length > 0 && (
+                    <button
+                      className="btn btn-sm"
+                      disabled={exportingFormat !== null}
+                      title="Download selected SVG files to a chosen folder"
+                      onClick={() => handleBatchDownload(selectedSvgJobs, 'svg')}
+                    >
+                      <Download size={12} /> SVG ({selectedSvgJobs.length})
+                    </button>
+                  )}
                   <button className="btn btn-sm" onClick={() => { api.skipJobs([...selectedIds]).then(setBatch); setSelectedIds(new Set()); }}>
                     <SkipForward size={12} /> Skip ({selectedIds.size})
                   </button>
@@ -368,7 +439,7 @@ export default function App() {
             </div>
           </div>
 
-          {/* Job Grid / Table */}
+          {/* Job list */}
           <div className="scroll-body">
             {batch?.combinedSheetEpsPath && (
               <div className="alert alert-info" style={{ margin: '0 0 12px', borderColor: '#22c55e', background: 'rgba(34,197,94,0.12)', color: '#bbf7d0' }}>
@@ -377,8 +448,30 @@ export default function App() {
                   <strong>Combined Vector Sheet Ready!</strong> (Preflight: {batch.combinedSheetPreflight?.passed ? 'PASS' : 'REVIEW'})
                 </span>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <a className="btn btn-sm btn-success" href={`/api/batches/${batch.batchId}/files/EPS/${encodeURIComponent(batch.batchId + '_COMBINED_SHEET.eps')}?download=1`}>Download Sheet EPS</a>
-                  <a className="btn btn-sm" href={`/api/batches/${batch.batchId}/files/SVG_Master/${encodeURIComponent(batch.batchId + '_COMBINED_SHEET.svg')}?download=1`}>Download Sheet SVG</a>
+                  <button
+                    className="btn btn-sm btn-success"
+                    onClick={() =>
+                      handleSingleDownload(
+                        `/api/batches/${batch.batchId}/files/EPS/${encodeURIComponent(batch.batchId + '_COMBINED_SHEET.eps')}`,
+                        `${batch.batchId}_COMBINED_SHEET.eps`,
+                        'eps',
+                      )
+                    }
+                  >
+                    <Download size={12} /> Download Sheet EPS
+                  </button>
+                  <button
+                    className="btn btn-sm"
+                    onClick={() =>
+                      handleSingleDownload(
+                        `/api/batches/${batch.batchId}/files/SVG_Master/${encodeURIComponent(batch.batchId + '_COMBINED_SHEET.svg')}`,
+                        `${batch.batchId}_COMBINED_SHEET.svg`,
+                        'svg',
+                      )
+                    }
+                  >
+                    <Download size={12} /> Download Sheet SVG
+                  </button>
                 </div>
               </div>
             )}
@@ -424,8 +517,24 @@ export default function App() {
                       {j.error && <div style={{ fontSize: 10, lineHeight: 1.3, color: '#f87171', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={j.error}>⚠ {j.error}</div>}
                       <div className="job-actions">
                         <button className="btn btn-sm" onClick={() => setActiveJobId(j.id)}>Inspect</button>
-                        {j.outputs.epsUrl && <a className="btn btn-sm btn-success" href={`${j.outputs.epsUrl}?download=1`}>EPS</a>}
-                        {j.outputs.svgUrl && <a className="btn btn-sm" href={`${j.outputs.svgUrl}?download=1`}>SVG</a>}
+                        {j.outputs.epsUrl && (
+                          <button
+                            className="btn btn-sm btn-success"
+                            title="Choose folder and download EPS"
+                            onClick={() => handleSingleDownload(j.outputs.epsUrl!, `${j.safeBaseName}.eps`, 'eps')}
+                          >
+                            EPS
+                          </button>
+                        )}
+                        {j.outputs.svgUrl && (
+                          <button
+                            className="btn btn-sm"
+                            title="Choose folder and download SVG"
+                            onClick={() => handleSingleDownload(j.outputs.svgUrl!, `${j.safeBaseName}.svg`, 'svg')}
+                          >
+                            SVG
+                          </button>
+                        )}
                         <button className="btn btn-sm" title="Remove" onClick={() => api.removeJob(j.id).then(setBatch)}><Trash2 size={11} /></button>
                       </div>
                     </div>
@@ -460,7 +569,24 @@ export default function App() {
                       <td>{j.metrics ? `${(j.metrics.epsSizeBytes / 1024).toFixed(1)} KB` : '-'}</td>
                       <td style={{ display: 'flex', gap: 4 }}>
                         <button className="btn btn-sm" onClick={() => setActiveJobId(j.id)}>Compare</button>
-                        {j.outputs.epsUrl && <a className="btn btn-sm btn-success" href={`${j.outputs.epsUrl}?download=1`}>EPS</a>}
+                        {j.outputs.epsUrl && (
+                          <button
+                            className="btn btn-sm btn-success"
+                            title="Choose folder and download EPS"
+                            onClick={() => handleSingleDownload(j.outputs.epsUrl!, `${j.safeBaseName}.eps`, 'eps')}
+                          >
+                            EPS
+                          </button>
+                        )}
+                        {j.outputs.svgUrl && (
+                          <button
+                            className="btn btn-sm"
+                            title="Choose folder and download SVG"
+                            onClick={() => handleSingleDownload(j.outputs.svgUrl!, `${j.safeBaseName}.svg`, 'svg')}
+                          >
+                            SVG
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -470,7 +596,7 @@ export default function App() {
           </div>
         </main>
 
-        {/* Right Settings / Sheet Sidebar */}
+        {/* Sidebar */}
         <aside className="side-panel">
           <div className="side-tabs">
             <button className={`side-tab ${sideTab === 'settings' ? 'active' : ''}`} onClick={() => setSideTab('settings')}>
@@ -509,7 +635,7 @@ export default function App() {
         </aside>
       </div>
 
-      {/* Bottom Queue Controls Bar */}
+      {/* Queue controls */}
       <footer className="bottom-bar">
         <div className="overall-progress">
           <div className="field-row" style={{ marginBottom: 4 }}>
@@ -545,6 +671,30 @@ export default function App() {
               <RotateCcw size={14} /> Retry Failed ({(batch?.failedCount ?? 0) + (batch?.cancelledCount ?? 0)})
             </button>
           )}
+          {(epsReadyJobs.length > 0 || svgReadyJobs.length > 0) && (
+            <>
+              {epsReadyJobs.length > 0 && (
+                <button
+                  className="btn btn-success"
+                  disabled={exportingFormat !== null}
+                  title="Choose a folder and save all EPS files in one click"
+                  onClick={() => handleBatchDownload(epsReadyJobs, 'eps')}
+                >
+                  <Download size={14} /> {exportingFormat === 'eps' ? 'Saving EPS...' : `All EPS (${epsReadyJobs.length})`}
+                </button>
+              )}
+              {svgReadyJobs.length > 0 && (
+                <button
+                  className="btn btn-primary"
+                  disabled={exportingFormat !== null}
+                  title="Choose a folder and save all SVG files in one click"
+                  onClick={() => handleBatchDownload(svgReadyJobs, 'svg')}
+                >
+                  <Download size={14} /> {exportingFormat === 'svg' ? 'Saving SVG...' : `All SVG (${svgReadyJobs.length})`}
+                </button>
+              )}
+            </>
+          )}
           {(batch?.completedCount ?? 0) + (batch?.warningCount ?? 0) > 0 && (
             <>
               <button className="btn" onClick={() => api.clearCompleted().then(setBatch)}>Clear Completed</button>
@@ -553,8 +703,8 @@ export default function App() {
                 onClick={async () => {
                   try {
                     const res = await api.createZip();
-                    flash('ZIP backup created!');
-                    window.open(res.downloadUrl + '?download=1', '_blank');
+                    const zipName = decodeURIComponent(res.downloadUrl.split('/').pop() || `${batch?.batchId || 'vectorforge'}_backup.zip`);
+                    await handleSingleDownload(res.downloadUrl, zipName, 'zip');
                   } catch (err) {
                     flash(err instanceof Error ? err.message : String(err));
                   }
@@ -579,6 +729,7 @@ export default function App() {
           globalSettings={batch.globalSettings}
           presets={meta.presets}
           onClose={() => setActiveJobId(null)}
+          onDownload={handleSingleDownload}
           onSaveOverride={(jobId, override) => {
             api.updateJobOverride(jobId, override).then((s) => {
               setBatch(s);

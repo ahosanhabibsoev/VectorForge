@@ -56,7 +56,7 @@ async function main() {
   await fs.mkdir(fixturesDir, { recursive: true });
   await fs.mkdir(testOutDir, { recursive: true });
 
-  // Build 30 mixed test assets (including real Vector Magic samples + exact duplicate + corrupted file!)
+  // Mixed 30-file set (samples, synthetic PNG/JPG/WebP, duplicate, corrupted file)
   const inputs: Array<{ path: string; originalName: string }> = [];
   const vmSampleDir = 'C:\\Program Files (x86)\\Vector Magic\\Samples';
   const vmSamples = [
@@ -80,12 +80,12 @@ async function main() {
     idx++;
   }
 
-  // #29: Exact duplicate of asset_001.png (tests SHA-256 duplicate detection)
+  // Exact duplicate (SHA-256 check)
   const dupPath = path.join(fixturesDir, 'asset_001_copy.png');
   await fs.copyFile(path.join(fixturesDir, 'asset_001.png'), dupPath);
   inputs.push({ path: dupPath, originalName: 'asset_001_copy.png' });
 
-  // #30: Intentionally corrupted file (tests failure isolation!)
+  // Corrupted file (failure isolation check)
   const badPath = path.join(fixturesDir, 'corrupted_file.png');
   await fs.writeFile(badPath, Buffer.from('NOT_A_VALID_IMAGE_HEADER_1234567890'));
   inputs.push({ path: badPath, originalName: 'corrupted_file.png' });
@@ -93,11 +93,11 @@ async function main() {
   assert.equal(inputs.length, 30, 'Test set must contain exactly 30 images');
   console.log(`[1/6] Prepared ${inputs.length} mixed inputs (incl. Vector Magic samples, PNG/JPG/WebP, duplicate, corrupted).`);
 
-  // TEST 1: Mode A — 30-image Separate Asset Batch with real concurrency=2 & failure isolation
+  // Mode A: separate-asset batch with concurrency=2 and failure isolation
   const mgr = new BatchQueueManager(testOutDir);
   mgr.concurrency = 2;
   mgr.globalSettings.presetId = 'auto';
-  mgr.globalSettings.artboardScale = 2; // clean Adobe Stock sized artboard
+  mgr.globalSettings.artboardScale = 2;
 
   const t0 = Date.now();
   await mgr.addFiles(inputs);
@@ -116,7 +116,7 @@ async function main() {
   assert.ok(sum.summaryHtmlPath && existsSync(sum.summaryHtmlPath), 'HTML batch summary must exist');
   assert.ok(sum.summaryJsonPath && existsSync(sum.summaryJsonPath), 'JSON batch summary must exist');
 
-  // Verify real EPS & SVG files for every valid asset + check Ghostscript validation on Vector Magic sample
+  // Verify SVG/EPS outputs and Ghostscript preflight for valid jobs
   for (const job of mgr.jobs) {
     if (job.originalName === 'corrupted_file.png') {
       assert.equal(job.state, 'Failed');
@@ -131,7 +131,7 @@ async function main() {
     }
   }
 
-  // TEST 2: Mode B — Combined Vector Sheet export + Ghostscript preflight
+  // Mode B: combined vector sheet export
   mgr.mode = 'sheet';
   await mgr.generateCombinedSheet();
   assert.ok(mgr.combinedSheetEpsPath && existsSync(mgr.combinedSheetEpsPath), 'Combined sheet EPS missing');
@@ -139,7 +139,7 @@ async function main() {
   assert.ok(mgr.combinedSheetPreflight?.passed, 'Combined sheet EPS must pass Ghostscript preflight');
   console.log(`[4/6] Mode B Combined Vector Sheet passed preflight (${mgr.combinedSheetPreflight?.pathCount} shapes, ${mgr.combinedSheetPreflight?.nodeCount} nodes).`);
 
-  // TEST 3: Raster-content detector negative test
+  // Negative test: reject embedded raster operator
   const fakeRasterEps = path.join(fixturesDir, 'fake_raster.eps');
   await fs.writeFile(
     fakeRasterEps,
@@ -156,11 +156,10 @@ async function main() {
   assert.equal(fakeReport.passed, false, 'EPS with embedded raster must FAIL preflight');
   console.log('[5/6] Raster-content detector verified (rejected fake EPS with colorimage).');
 
-  // TEST 4: ZIP backup + Restart recovery simulation
+  // ZIP backup and restart recovery
   const zipPath = await mgr.createZipBackup();
   assert.ok(existsSync(zipPath), 'ZIP backup must exist');
 
-  // Simulate an interrupted job in persisted JSON
   const statePath = path.join(testOutDir, '.active_batch_state.json');
   const rawState = JSON.parse(await fs.readFile(statePath, 'utf8'));
   rawState.status = 'running';

@@ -87,5 +87,10 @@ export const api = {
   generateSheet: () => jsonReq<BatchSummary>('/api/batch/generate-sheet', { method: 'POST' }),
   createZip: () =>
     jsonReq<{ zipPath: string; downloadUrl: string }>('/api/batch/zip', { method: 'POST' }),
+  createFormatZip: (format: 'svg' | 'eps', jobIds?: string[]) =>
+    jsonReq<{ zipPath: string; fileCount: number; downloadUrl: string }>('/api/batch/export-zip', {
+      method: 'POST',
+      body: JSON.stringify({ format, jobIds }),
+    }),
   openFolder: () => jsonReq<{ opened: string }>('/api/batch/open-folder', { method: 'POST' }),
 };

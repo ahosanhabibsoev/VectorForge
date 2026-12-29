@@ -115,11 +115,7 @@ function escapeXml(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch] || ch);
 }
 
-/**
- * Pure-vector EPSF-3.0 exporter (Adobe Stock compliant: zero embedded raster,
- * zero transparency operators, proper integer BoundingBox + HiResBoundingBox,
- * optional compact PostScript macros /mt /lt /ct /cp /sc matching industry standard).
- */
+// Exports vector shapes as EPSF-3.0 (no embedded raster or transparency ops).
 export function exportToEps(
   doc: VectorDocument,
   settings: VectorizationSettings,
@@ -225,11 +221,7 @@ export interface SheetItemInput {
   category?: string;
 }
 
-/**
- * Mode B — Combined Vector Sheet:
- * Places each independently vectorized document as its own editable vector object group
- * on one configurable artboard with grid/margins/spacing/scaling/alignment.
- */
+// Mode B: arranges vectorized documents as separate groups on one artboard.
 export function buildCombinedVectorSheet(
   items: SheetItemInput[],
   sheet: SheetLayoutSettings,

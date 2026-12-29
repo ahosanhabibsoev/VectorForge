@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type {
@@ -19,6 +20,7 @@ import { analyzeImage, detectDuplicatesAndSimilarity, sanitizeBaseName } from '.
 import type { BatchDirectories } from './outputManager.js';
 import {
   createBatchDirectories,
+  createBatchFormatZip,
   createBatchZipBackup,
   makeBatchId,
   writeBatchSummaryFiles,
@@ -36,7 +38,7 @@ export class BatchQueueManager extends EventEmitter {
   public dirs: BatchDirectories | null = null;
   public globalSettings: VectorizationSettings = { ...DEFAULT_GLOBAL_SETTINGS };
   public sheetSettings: SheetLayoutSettings = { ...DEFAULT_SHEET_SETTINGS };
-  public concurrency: ConcurrencyMode = 1; // Sequential by default (safe memory profile!)
+  public concurrency: ConcurrencyMode = 1;
   public jobs: VectorJob[] = [];
   public duplicates: DuplicateMatch[] = [];
   public startTime: string | null = null;
@@ -146,7 +148,7 @@ export class BatchQueueManager extends EventEmitter {
       added.push(job);
     }
 
-    // Analyze newly imported files (soft failure keeps job visible as Failed/error)
+    // Analyze newly imported files; keep failures visible as Failed jobs
     for (const job of added) {
       try {
         job.state = 'Analyzing';
@@ -369,7 +371,7 @@ export class BatchQueueManager extends EventEmitter {
           if (res === 'cancel') return;
         }
 
-        // Memory guard: pause launching new jobs if free memory drops critically low
+        // Wait for active jobs when free memory is critically low
         const freeMb = os.freemem() / (1024 * 1024);
         if (freeMb < 350 && this.activeCount > 0) {
           this.memoryWarning = `Low system memory (${Math.round(freeMb)} MB free). Waiting for active jobs to finish...`;
@@ -430,12 +432,10 @@ export class BatchQueueManager extends EventEmitter {
 
     await Promise.all(Array.from({ length: workers }, () => workerFn()));
 
-    // Mode B: Combined Vector Sheet export (when selected!)
     if (this.mode === 'sheet' && !this.isCancellingAll) {
       await this.generateCombinedSheet();
     }
 
-    // Finalize status & write HTML/JSON batch summary
     const failed = this.jobs.filter((j) => j.state === 'Failed').length;
     const warned = this.jobs.filter((j) => j.state === 'Completed with Warnings').length;
     this.completionTime = new Date().toISOString();
@@ -498,6 +498,24 @@ export class BatchQueueManager extends EventEmitter {
     this.zipBackupPath = zipPath;
     this.emitUpdate();
     return zipPath;
+  }
+
+  public async createFormatZip(format: 'eps' | 'svg', jobIds?: string[]): Promise<{ zipPath: string; fileCount: number }> {
+    const dirs = this.dirs ?? (await createBatchDirectories(this.baseOutputDir, this.batchId));
+    this.dirs = dirs;
+    const filterSet = jobIds && jobIds.length > 0 ? new Set(jobIds) : null;
+    const files: Array<{ filePath: string; entryName: string }> = [];
+
+    for (const job of this.jobs) {
+      if (filterSet && !filterSet.has(job.id)) continue;
+      const targetPath = format === 'eps' ? job.outputs.epsPath : job.outputs.svgPath;
+      if (targetPath && existsSync(targetPath)) {
+        files.push({ filePath: targetPath, entryName: path.basename(targetPath) });
+      }
+    }
+
+    const zipPath = await createBatchFormatZip(dirs, this.batchId, format, files);
+    return { zipPath, fileCount: files.length };
   }
 
   public getSummary(): BatchSummary {
@@ -577,10 +595,7 @@ export class BatchQueueManager extends EventEmitter {
     await writeFileAtomic(this.stateFilePath, JSON.stringify(snapshot, null, 2)).catch(() => {});
   }
 
-  /**
-   * Restart recovery: detects any unfinished batch and marks interrupted jobs
-   * honestly as Waiting/Failed (never claims an interrupted conversion completed!).
-   */
+  // On restart, mark any in-flight jobs as failed so they can be retried
   public async loadPersistedState(): Promise<{ recovered: boolean; interruptedCount: number }> {
     try {
       const raw = await fs.readFile(this.stateFilePath, 'utf8');

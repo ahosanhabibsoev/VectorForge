@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { CheckCircle2, AlertTriangle, XCircle, X, Download } from 'lucide-react';
 import type { PresetDefinition, VectorizationSettings, VectorJob } from '../../shared/types.js';
+import type { DownloadFormat } from '../download.js';
 import { SettingsPanel } from './SettingsPanel.js';
 
 interface Props {
@@ -9,9 +10,10 @@ interface Props {
   presets: PresetDefinition[];
   onClose: () => void;
   onSaveOverride: (jobId: string, override: Partial<VectorizationSettings>) => void;
+  onDownload: (url: string, filename: string, format: DownloadFormat) => void;
 }
 
-export const ComparisonModal: React.FC<Props> = ({ job, globalSettings, presets, onClose, onSaveOverride }) => {
+export const ComparisonModal: React.FC<Props> = ({ job, globalSettings, presets, onClose, onSaveOverride, onDownload }) => {
   const [split, setSplit] = useState(50);
   const [compareLayout, setCompareLayout] = useState<'split' | 'side'>('side');
   const [viewMode, setViewMode] = useState<'compare' | 'override' | 'preflight'>('compare');
@@ -44,14 +46,22 @@ export const ComparisonModal: React.FC<Props> = ({ job, globalSettings, presets,
               Per-Image Settings
             </button>
             {job.outputs.epsUrl && (
-              <a className="btn btn-sm btn-success" href={`${job.outputs.epsUrl}?download=1`}>
+              <button
+                className="btn btn-sm btn-success"
+                title="Save EPS to a chosen folder"
+                onClick={() => onDownload(job.outputs.epsUrl!, `${job.safeBaseName}.eps`, 'eps')}
+              >
                 <Download size={13} /> EPS
-              </a>
+              </button>
             )}
             {job.outputs.svgUrl && (
-              <a className="btn btn-sm" href={`${job.outputs.svgUrl}?download=1`}>
+              <button
+                className="btn btn-sm"
+                title="Save SVG to a chosen folder"
+                onClick={() => onDownload(job.outputs.svgUrl!, `${job.safeBaseName}.svg`, 'svg')}
+              >
                 <Download size={13} /> SVG
-              </a>
+              </button>
             )}
             <button className="btn btn-sm" onClick={onClose}>
               <X size={14} />

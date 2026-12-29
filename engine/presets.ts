@@ -57,14 +57,7 @@ export const DEFAULT_SHEET_SETTINGS: SheetLayoutSettings = {
   backgroundFill: 'none',
 };
 
-/**
- * Clean-room preset definitions inspired by the 10-profile parameter matrix
- * discovered in our architectural study (image_type_code 0..9):
- *   0-2: Aliased / Hard-edged artwork (Low / Medium / High)
- *   3-5: Anti-aliased / Blended artwork (Low / Medium / High)
- *   6-8: Noisy / Scan / Photographic smoothing (Heavy / Medium / Mild)
- *   9:   Crisp / Fast logo & icon preset
- */
+// Preset profiles (0-2 hard-edged, 3-5 anti-aliased, 6-8 noisy/scan, 9 crisp logo)
 export const VECTORFORGE_PRESETS: PresetDefinition[] = [
   {
     id: 'vm_0',
@@ -297,7 +290,7 @@ export function resolveEffectiveSettings(
     const preset = getPresetById(targetPresetId);
     return {
       ...preset.settings,
-      // Always preserve workflow/export/quality globals unless overridden per-image
+      // Keep global export/quality options unless overridden per job
       traceResolution: globalSettings.traceResolution,
       autoUpscale: globalSettings.autoUpscale,
       edgeSharpen: globalSettings.edgeSharpen,

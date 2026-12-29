@@ -39,7 +39,6 @@ export async function runSingleJobPipeline(
   };
 
   try {
-    // STEP 2–4: Analyze, Classify & Recommend
     await gate();
     if (!job.analysis) {
       cb.onStateChange('Analyzing', 10, 'Analyzing image quality, edges, and category...');
@@ -58,7 +57,7 @@ export async function runSingleJobPipeline(
       warnings.push(`High image noise detected (score ${job.analysis.noiseScore}); smoothing applied.`);
     }
 
-    // Resolve effective settings: per-image override > recommended preset > global defaults
+    // Per-image override > recommended preset > global settings
     const effectivePresetId =
       job.settingsOverride?.presetId ??
       (globalSettings.presetId === 'auto' ? job.analysis.recommendedPresetId : globalSettings.presetId);
@@ -68,7 +67,6 @@ export async function runSingleJobPipeline(
     });
     job.effectivePresetId = effectiveSettings.presetId;
 
-    // STEP 5–7: Preprocess, Trace, Optimize
     await gate();
     cb.onStateChange('Preprocessing', 22, 'Preprocessing, flattening & denoising...');
     const traceStart = Date.now();
@@ -87,7 +85,6 @@ export async function runSingleJobPipeline(
 
     job.stockStatus = 'vectorized';
 
-    // STEP 8: Save SVG master
     await gate();
     cb.onStateChange('SVG Generating', 78, 'Writing editable SVG master...');
     const svgContent = exportToSvg(doc, effectiveSettings, job.safeBaseName);
@@ -96,7 +93,6 @@ export async function runSingleJobPipeline(
     job.outputs.svgPath = svgPath;
     job.outputs.svgUrl = `/api/batches/${job.batchId}/files/SVG_Master/${encodeURIComponent(path.basename(svgPath))}`;
 
-    // STEP 9: Export pure-vector EPS
     await gate();
     cb.onStateChange('EPS Exporting', 86, 'Exporting pure-vector EPSF-3.0...');
     const epsContent = exportToEps(doc, effectiveSettings, job.safeBaseName);
@@ -106,7 +102,6 @@ export async function runSingleJobPipeline(
     job.outputs.epsUrl = `/api/batches/${job.batchId}/files/EPS/${encodeURIComponent(path.basename(epsPath))}`;
     job.stockStatus = 'exported';
 
-    // STEP 10: Adobe Stock / Ghostscript Preflight
     await gate();
     cb.onStateChange('Validating', 93, 'Running Ghostscript EPS preflight & quality checks...');
     const stats = countDocumentStats(doc);

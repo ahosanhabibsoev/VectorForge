@@ -35,7 +35,7 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${c(r)}${c(g)}${c(b)}`;
 }
 
-// Perceptual RGB squared distance (redmean-weighted)
+// Redmean-weighted perceptual RGB squared distance
 function colorDistSq(r1: number, g1: number, b1: number, r2: number, g2: number, b2: number): number {
   const rMean = (r1 + r2) * 0.5;
   const dr = r1 - r2;
@@ -44,9 +44,7 @@ function colorDistSq(r1: number, g1: number, b1: number, r2: number, g2: number,
   return (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db;
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 1: Edge-preserving Bilateral Filter
-// ---------------------------------------------------------------------------
+// Edge-preserving bilateral filter
 function bilateralFilter(
   rgb: Uint8Array,
   alphaMask: Uint8Array,
@@ -105,9 +103,7 @@ function bilateralFilter(
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 2: 16x16x16 3D RGB Histogram + 26-Connected Peak Palette Discovery
-// ---------------------------------------------------------------------------
+// 16^3 RGB histogram with 26-connected peak palette discovery
 function computeEdgeGradient(rgb: Uint8Array, alphaMask: Uint8Array, width: number, height: number): Float32Array {
   const grad = new Float32Array(width * height);
   for (let y = 1; y < height - 1; y++) {
@@ -254,8 +250,7 @@ function discoverPalette(
     }
   }
 
-  // Refine palette centers with core-pixel (low-gradient) weighting so colors stay
-  // RICH & EXACT — never washed-out muddy gray from anti-aliased edge pixels!
+  // Refine centroids favoring low-gradient interior pixels
   const sampleIdx: number[] = [];
   const stride = Math.max(1, Math.floor(n / 40000));
   for (let i = 0; i < n; i += stride) {
@@ -278,7 +273,7 @@ function discoverPalette(
           const d = colorDistSq(palette[c].r, palette[c].g, palette[c].b, r, g, b);
           if (d < bestD) { bestD = d; best = c; }
         }
-        // Heavily favor flat interior core pixels over transition pixels!
+        // Weight interior pixels higher than edge transitions
         const w = 1 / (1 + (grad[i] / 8) * (grad[i] / 8));
         accR[best] += r * w; accG[best] += g * w; accB[best] += b * w; accW[best] += w;
       }
@@ -290,12 +285,10 @@ function discoverPalette(
     }
   }
 
-  // Deepen dark/near-black and brighten near-white colors using actual core pixels
-  // (fixes washed-out #515151 gray lines -> pure #000000 jet black, #fcfcfc -> pure #ffffff!)
+  // Snap near-white and near-black neutral clusters to pure white/black
   const isGrayscale = (p: RGB) => Math.max(Math.abs(p.r - p.g), Math.abs(p.g - p.b), Math.abs(p.r - p.b)) <= 16;
   const allGray = palette.every(isGrayscale);
 
-  // Sample extreme percentiles per cluster for rich pure-core ink tones
   const clusterLums: number[][] = palette.map(() => []);
   const coreStride = Math.max(1, Math.floor(n / 50000));
   for (let i = 0; i < n; i += coreStride) {
@@ -319,10 +312,8 @@ function discoverPalette(
 
     if (isGrayscale(p)) {
       if (lum >= 235 || p90 >= 250) {
-        // Pure crisp white background
         palette[c] = { r: 255, g: 255, b: 255 };
       } else if (lum <= 135 && (allGray && palette.length <= 3 ? p10 <= 95 : p10 <= 45)) {
-        // Pure jet black ink (eliminates muddy gray strokes!)
         palette[c] = { r: 0, g: 0, b: 0 };
       }
     }
@@ -341,9 +332,7 @@ function discoverPalette(
   return palette.map((p) => ({ r: Math.round(p.r), g: Math.round(p.g), b: Math.round(p.b) }));
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 3: Segmentation + Anti-Aliasing Fringe Rejection + Speckle Removal
-// ---------------------------------------------------------------------------
+// Pixel segmentation and anti-aliasing fringe cleanup
 function segmentPixels(
   rgb: Uint8Array,
   alphaMask: Uint8Array,
@@ -370,7 +359,6 @@ function segmentPixels(
   }
 
   if (settings.antiAliased && settings.antiAliasingRejection > 0 && k >= 3) {
-    // Run more AA fringe rejection passes when super-sampled so wider transition bands collapse cleanly!
     const passes = settings.antiAliasingRejection >= 60 ? 3 : 2;
     const tol = 26 + settings.antiAliasingRejection * 0.55;
     const tolSq = tol * tol;
@@ -461,7 +449,6 @@ function removeSpecklesAndRelabel(
   let specklesRemoved = 0;
 
   if (minArea > 0) {
-    // O(n) single-pass collection of pixels belonging to small regions ONLY
     const smallPixelsByRid = new Map<number, number[]>();
     for (let i = 0; i < n; i++) {
       const rid = regionMap[i];
@@ -562,14 +549,8 @@ function removeBorderBackground(
   return rgbToHex(bgRgb.r, bgRgb.g, bgRgb.b);
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 4: SHARED TOPOLOGICAL BOUNDARY ARC GRAPH (Zero gaps, zero bleed!)
-//
-// Every boundary edge between two regions (ridA, ridB) is extracted into a
-// canonical undirected arc terminating at junction vertices (degree != 2).
-// Each arc is smoothed, corner-split, RDP-simplified, and Bézier-fitted ONCE,
-// then assembled forward or reversed into each region's closed loops!
-// ---------------------------------------------------------------------------
+// Shared boundary arc graph: each seam between two regions is extracted and
+// fitted once, then stitched forward or reversed into closed region loops.
 function vKey(x: number, y: number, stride: number): number {
   return y * stride + x;
 }
@@ -588,19 +569,18 @@ interface RawDirEdge {
 
 interface SharedArc {
   id: number;
-  points: VectorPoint[]; // from startV to endV (pixel grid coordinates)
+  points: VectorPoint[];
   isClosedLoop: boolean;
   startV: number;
   endV: number;
-  rightRid: number; // region on the right of startV -> endV
-  leftRid: number;  // region on the left of startV -> endV
-  fitted: PathSegment[]; // fitted in startV -> endV order (already scaled to original coords!)
+  rightRid: number;
+  leftRid: number;
+  fitted: PathSegment[];
   fittedStart: VectorPoint;
 }
 
 function reverseSegments(start: VectorPoint, segs: PathSegment[]): { start: VectorPoint; segs: PathSegment[] } {
   const out: PathSegment[] = [];
-  // Compute endpoint of each segment
   const ends: VectorPoint[] = [];
   let cur = start;
   for (const s of segs) {
@@ -620,8 +600,7 @@ function reverseSegments(start: VectorPoint, segs: PathSegment[]): { start: Vect
   return { start: newStart, segs: out };
 }
 
-// Smooth an OPEN polyline keeping its two endpoints mathematically FIXED
-// (with strict maxDrift clamp so straight lines can NEVER bow or wobble!)
+// Smooth an open polyline with fixed endpoints and clamped drift
 function smoothOpenPolyline(
   pts: VectorPoint[],
   iterations: number,
@@ -688,9 +667,7 @@ function smoothClosedPolyline(
   return cur;
 }
 
-// Detect true geometric corners on a smoothed polyline (open or closed).
-// Multi-scale window ensures pixel staircases never trigger false corners while
-// 35°–90° logo/gear-tooth corners are ALWAYS snapped razor sharp!
+// Multi-scale corner detection on a smoothed polyline
 function wrapIdx(i: number, n: number): number {
   return ((i % n) + n) % n;
 }
@@ -714,15 +691,14 @@ function detectCornerIndices(
     total += l;
   }
   const avgStep = Math.max(0.25, total / n);
-  // Clamp window strictly below n/2 so open & closed arcs NEVER wrap negative or cross over!
+  // Keep window below n/2 to avoid wrap-around overlap
   const maxSafeWin = Math.max(2, Math.floor((n - 1) / 2));
   const win = Math.max(2, Math.min(12, Math.min(maxSafeWin, Math.round(winPx / avgStep))));
   if (win < 2 || (!isClosed && win * 2 >= n)) return [];
 
   const minTurnRad = (Math.max(28, Math.min(82, sharpAngleDeg)) * Math.PI) / 180;
-  const maxDot = Math.cos(Math.PI - minTurnRad); // angle between v1 and v2 is (PI - turn)
+  const maxDot = Math.cos(Math.PI - minTurnRad);
 
-  // Score = dot(unit(prev - curr), unit(next - curr)) — closer to +1 means sharper corner!
   const score = new Float32Array(n).fill(-2);
   const startIdx = isClosed ? 0 : win;
   const endIdx = isClosed ? n : n - win;
@@ -789,9 +765,7 @@ function rdpSimplify(pts: VectorPoint[], eps: number): VectorPoint[] {
   return out;
 }
 
-// ---------------------------------------------------------------------------
-// STAGE 5: Overshoot-Free Schneider Cubic Bézier Fitter + Straight-Line Snap
-// ---------------------------------------------------------------------------
+// Schneider cubic Bezier fitting with straight-line snapping
 function sub(a: VectorPoint, b: VectorPoint): VectorPoint { return { x: a.x - b.x, y: a.y - b.y }; }
 function add(a: VectorPoint, b: VectorPoint): VectorPoint { return { x: a.x + b.x, y: a.y + b.y }; }
 function mul(a: VectorPoint, s: number): VectorPoint { return { x: a.x * s, y: a.y * s }; }
@@ -862,7 +836,7 @@ function generateBezier(
   const det = C[0][0] * C[1][1] - C[1][0] * C[0][1];
   const segLen = dist(pLast, pFirst);
   const eps = 1e-6 * segLen;
-  const maxHandle = segLen * 0.72; // STRICT anti-cusp / anti-overshoot bound!
+  const maxHandle = segLen * 0.72; // cap handle length to prevent cusps/overshoot
 
   let alphaL = Math.abs(det) > 1e-9 ? (X[0] * C[1][1] - X[1] * C[0][1]) / det : 0;
   let alphaR = Math.abs(det) > 1e-9 ? (C[0][0] * X[1] - C[1][0] * X[0]) / det : 0;
@@ -941,7 +915,7 @@ function fitCubicRecursive(
     return;
   }
 
-  // Exact straight-line test FIRST so every straight edge becomes a crisp lineto!
+  // Snap straight spans to line segments before fitting cubics
   if (maxPointLineDist(pts, first, last) <= straightTol) {
     out.push({ type: 'L', p: pts[last] });
     return;
@@ -990,7 +964,6 @@ function fitArcSpan(span: VectorPoint[], errorTol: number, straightTol: number):
     return [{ type: 'L', p: simple[simple.length - 1] }];
   }
 
-  // Smooth tangent estimation using 1-to-2 point lookahead (prevents tilted handles!)
   const tHat1 = norm(sub(simple[1], simple[0]));
   const tHat2 = norm(sub(simple[simple.length - 2], simple[simple.length - 1]));
   const segs: PathSegment[] = [];
@@ -998,16 +971,8 @@ function fitArcSpan(span: VectorPoint[], errorTol: number, straightTol: number):
   return segs;
 }
 
-/**
- * 3-Phase Vector Magic-Inspired Sub-Pixel Contour Energy Optimizer:
- *   Phase 0 — Staircase relaxation (gentle pull inside pixel cell bounds)
- *   Phase 1 — Sharp corner puncturing (corners pinned rigidly, spans straightened)
- *   Phase 2 — Curvature-fairing & tautness polish (silky curves + laser-straight lines)
- *
- * Balances:
- *   data fidelity (pull back toward original boundary within maxDrift)
- *   + fairness (Laplacian neighbor pull to eliminate pixel waves)
- */
+// Iterative contour relaxation balancing fidelity to the original boundary
+// with Laplacian smoothing.
 function smoothEnergyPhase(
   cur: VectorPoint[],
   orig: VectorPoint[],
@@ -1069,7 +1034,6 @@ function fitCanonicalArc(
   errorTol: number,
   straightTol: number,
 ): { start: VectorPoint; segs: PathSegment[] } {
-  // On hard-edged non-AA artwork, allow stronger Phase-1 smoothing to melt 1px staircases into crisp curves!
   const sNorm = Math.max(0.15, Math.min(1, settings.contourSmoothness / 100));
   const maxDrift = settings.antiAliased ? 0.65 + sNorm * 0.25 : 1.05 + sNorm * 0.45;
   const sharpDeg = Math.max(28, Math.min(62, settings.cornerAngleThresholdDeg * 0.62));
@@ -1077,7 +1041,7 @@ function fitCanonicalArc(
   const orig = pts.map((p) => ({ x: p.x, y: p.y }));
   const phase0 = pts.map((p) => ({ x: p.x, y: p.y }));
 
-  // PHASE 0: Remove pixel staircases softly while respecting cell fidelity
+  // Initial pass to soften pixel staircases before corner detection
   smoothEnergyPhase(
     phase0,
     orig,
@@ -1089,7 +1053,6 @@ function fitCanonicalArc(
     maxDrift * 0.82,
   );
 
-  // Detect sharp geometric corners on the de-staircased curve (puncture corners!)
   const winPx = settings.antiAliased ? 5.2 : 6.4;
   const corners = settings.detectSharpCorners
     ? detectCornerIndices(phase0, isClosedLoop, sharpDeg, winPx)
@@ -1098,7 +1061,7 @@ function fitCanonicalArc(
   const pinned = new Uint8Array(pts.length);
   for (const c of corners) pinned[c] = 1;
 
-  // PHASE 1: Corner-anchored relaxation (edges straighten smoothly, corners stay needle-sharp!)
+  // Smooth spans while keeping detected corners pinned
   const finalPts = pts.map((p) => ({ x: p.x, y: p.y }));
   smoothEnergyPhase(
     finalPts,
@@ -1111,7 +1074,7 @@ function fitCanonicalArc(
     maxDrift,
   );
 
-  // PHASE 2: Fine curvature polish (gentle tautness keeping corners strictly locked!)
+  // Light fairing pass with pinned corners
   smoothEnergyPhase(
     finalPts,
     orig,
@@ -1165,10 +1128,7 @@ function buildSharedTopologicalArcs(
   height: number,
 ): { arcs: SharedArc[]; regionArcRefs: Map<number, Array<{ arcId: number; forward: boolean }>> } {
   const stride = width + 1;
-  // Build undirected edge map so every grid edge separating (ridA, ridB) is stored ONCE
   const dirEdges: RawDirEdge[] = [];
-  const edgeUsed = new Uint8Array(0);
-  void edgeUsed;
 
   const pushEdge = (x1: number, y1: number, x2: number, y2: number, rightRid: number, leftRid: number) => {
     if (rightRid === leftRid) return;
@@ -1183,7 +1143,7 @@ function buildSharedTopologicalArcs(
       const bot = y < height - 1 ? regionMap[(y + 1) * width + x] : -1;
       const left = x > 0 ? regionMap[y * width + x - 1] : -1;
 
-      // Only emit each interior edge ONCE (keep region with LARGER rid on right, or non-negative rid on right for exterior)
+      // Emit each interior boundary edge once, oriented with the larger region id on the right
       if (rid >= 0) {
         if (top < rid) pushEdge(x, y, x + 1, y, rid, top);
         if (right < rid) pushEdge(x + 1, y, x + 1, y + 1, rid, right);
@@ -1215,7 +1175,6 @@ function buildSharedTopologicalArcs(
     list.push({ arcId, forward });
   };
 
-  // Helper: check if two directed edges share the exact same ordered (rightRid, leftRid) pair
   const pairKey = (r: number, l: number) => (r < l ? `${r}:${l}` : `${l}:${r}`);
 
   const traceArcFromEdge = (startEdgeIdx: number, startVertex: number): void => {
@@ -1235,7 +1194,7 @@ function buildSharedTopologicalArcs(
     while (guard++ < maxSteps) {
       if (curV === startVertex) break;
       const inc = adj.get(curV) || [];
-      if (inc.length !== 2) break; // junction vertex (degree >= 3) — MUST stop arc here!
+      if (inc.length !== 2) break; // stop at junction vertices
       const nextEi = inc.find((ei) => !visited[ei] && pairKey(dirEdges[ei].rightRid, dirEdges[ei].leftRid) === pk);
       if (nextEi === undefined) break;
       visited[nextEi] = 1;
@@ -1306,7 +1265,7 @@ function isDegenerateSubpath(sp: VectorSubpath): boolean {
     }
   }
   if (maxX - minX < 0.6 || maxY - minY < 0.6) return true;
-  // Never discard curved loops (e.g. smooth 2-cubic circles/ovals) by chord-only polygon area!
+  // Keep curved loops even when chord-only polygon area is small
   if (hasCurve) return false;
   return sp.segments.length < 3 || Math.abs(area2) * 0.5 < 1.0;
 }
@@ -1405,9 +1364,6 @@ function assembleRegionSubpaths(
   return subpaths;
 }
 
-// ---------------------------------------------------------------------------
-// PUBLIC ENTRY: Professional Vector Magic-Grade Shared-Boundary Vectorizer
-// ---------------------------------------------------------------------------
 export async function vectorizeImage(
   filePath: string,
   settings: VectorizationSettings,
@@ -1419,13 +1375,12 @@ export async function vectorizeImage(
   const origW = meta.width ?? 256;
   const origH = meta.height ?? 256;
 
-  // Compute trace resolution based on Ultra Quality / 4K / 8K Native + Smart Auto-Upscale!
   const maxOrig = Math.max(origW, origH);
   const resMode = settings.traceResolution ?? 'ultra-4k';
   const maxAllowedDim =
     resMode === 'native' ? 8192 : resMode === 'ultra-4k' ? 3840 : resMode === '2560' ? 2560 : 1920;
 
-  let traceScale = 1; // <1 means super-sampled upscale; >1 means downsampled
+  let traceScale = 1; // < 1 upscales, > 1 downscales
   let didUpscale = false;
   if (settings.autoUpscale === '4x') {
     traceScale = maxOrig * 4 > 4096 ? maxOrig / 4096 : 0.25;
@@ -1434,12 +1389,12 @@ export async function vectorizeImage(
     traceScale = maxOrig * 2 > 4096 ? maxOrig / 4096 : 0.5;
     didUpscale = traceScale < 1;
   } else if (settings.autoUpscale === 'auto') {
-    // Only super-sample anti-aliased artwork (never bloat hard-edged aliased 1px staircases into 4px blocks!)
+    // Only supersample anti-aliased images so aliased edges don't thicken
     if (settings.antiAliased && maxOrig <= 350) {
-      traceScale = 0.25; // Auto 4x super-sampling for tiny anti-aliased logos/icons
+      traceScale = 0.25;
       didUpscale = true;
     } else if (settings.antiAliased && maxOrig <= 750) {
-      traceScale = 0.5; // Auto 2x super-sampling for medium/low-res artwork
+      traceScale = 0.5;
       didUpscale = true;
     } else if (maxOrig > maxAllowedDim) {
       traceScale = maxOrig / maxAllowedDim;
@@ -1451,7 +1406,7 @@ export async function vectorizeImage(
   const width = Math.max(1, Math.round(origW / traceScale));
   const height = Math.max(1, Math.round(origH / traceScale));
 
-  // Flatten alpha onto target background BEFORE resize/sharpen so transparent borders NEVER ring or bleed color!
+  // Flatten alpha before resize/sharpen to avoid halos on transparent borders
   const flattenRgb: RGB =
     settings.flattenMode === 'custom' ? hexToRgb(settings.flattenCustomColor) : { r: 255, g: 255, b: 255 };
 
@@ -1463,7 +1418,6 @@ export async function vectorizeImage(
     fit: 'fill',
     kernel: 'lanczos3',
   });
-  // Gentle ringing-free edge sharpen ONLY when explicitly non-zero and NOT causing halo on flat icons
   const sharpenStrength = settings.edgeSharpen ?? 0;
   if (sharpenStrength > 0 && !didUpscale) {
     const sigma = 0.45 + (sharpenStrength / 100) * 0.45;
@@ -1500,7 +1454,6 @@ export async function vectorizeImage(
     }
   }
 
-  // Adaptive Crisp Line-Art / Monochrome Ink Detection (zero blurry gray halos, pure #000000!)
   const avgSat = opaqueN > 0 ? satSum / opaqueN : 0;
   const isMonoLineArt = Boolean(settings.lineArtBoost) && avgSat < 10;
 
@@ -1513,7 +1466,7 @@ export async function vectorizeImage(
   let labels: Int32Array;
 
   if (isMonoLineArt) {
-    // Otsu-inspired ink threshold preserves ultra-thin continuous black strokes on pure white!
+    // Otsu threshold for monochrome line art
     const hist = new Uint32Array(256);
     let total = 0;
     for (let i = 0; i < n; i++) {
@@ -1537,7 +1490,7 @@ export async function vectorizeImage(
       const v = wB * wF * (mB - mF) * (mB - mF);
       if (v > bestVar) { bestVar = v; otsu = t; }
     }
-    // Bias slightly upward so thin anti-aliased gray strokes never break into dashes!
+    // Slight upward bias helps keep thin anti-aliased strokes connected
     const thresh = Math.min(220, Math.max(90, otsu + 18));
     palette = [{ r: 255, g: 255, b: 255 }, { r: 0, g: 0, b: 0 }];
     labels = new Int32Array(n).fill(-1);
@@ -1558,7 +1511,6 @@ export async function vectorizeImage(
     backgroundRemovedHex = removeBorderBackground(labels, palette, width, height, settings.backgroundTolerance);
   }
 
-  // Tight color-clean anti-aliasing fringe rejection (removes purple/gray halos on black borders!)
   const minSpeckleBase = Math.max(settings.minSpeckleArea, settings.antiAliased ? 18 : 6);
   const effectiveMinSpeckle = Math.max(3, Math.round(minSpeckleBase / (traceScale * traceScale)));
   const { regionMap, regionColorIdx, regionArea, specklesRemoved } = removeSpecklesAndRelabel(
@@ -1572,11 +1524,9 @@ export async function vectorizeImage(
   for (let i = 0; i < regionColorIdx.length; i++) paletteCounts[regionColorIdx[i]] += regionArea[i];
 
   onStage?.('Tracing', 56);
-  // Build shared topological boundary arcs (every seam between two colors is ONE curve!)
   const { arcs, regionArcRefs } = buildSharedTopologicalArcs(regionMap, width, height);
 
   onStage?.('Optimizing', 70);
-  // Tight error tolerances preserve crisp gear-tooth corners and clean straight edges
   const baseErr = Math.max(
     settings.antiAliased ? 0.30 : 0.45,
     Math.min(2.6, settings.bezierErrorTolerance * 1.1 + (settings.nodeReduction / 100) * 0.42),

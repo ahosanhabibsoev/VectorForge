@@ -1,4 +1,4 @@
-import { exec } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -28,7 +28,6 @@ const recovery = await manager.loadPersistedState();
 const app = express();
 app.use(express.json({ limit: '5mb' }));
 
-// Safe offline disk storage for uploaded images (never overwrites originals)
 const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, uploadsDir),
   filename: (_req, file, cb) => {
@@ -39,7 +38,6 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage, limits: { fileSize: 100 * 1024 * 1024 } });
 
-// SSE clients
 const sseClients = new Set<express.Response>();
 manager.on('update', (summary) => {
   const payload = `data: ${JSON.stringify(summary)}\n\n`;
@@ -123,7 +121,6 @@ app.post('/api/batch/sheet-settings', (req, res) => {
 function decodeUploadName(raw: string): string {
   try {
     const decoded = Buffer.from(raw, 'latin1').toString('utf8');
-    // Only use decoded if it looks valid (no replacement chars)
     return decoded.includes('\uFFFD') ? raw : decoded;
   } catch {
     return raw;
@@ -180,7 +177,6 @@ app.post('/api/batch/import-folder', async (req, res) => {
   }
 });
 
-// Load bundled Vector Magic sample files for instant testing!
 app.post('/api/batch/import-samples', async (_req, res) => {
   const sampleDir = 'C:\\Program Files (x86)\\Vector Magic\\Samples';
   if (!existsSync(sampleDir)) {
@@ -195,7 +191,6 @@ app.post('/api/batch/import-samples', async (_req, res) => {
 
 app.post('/api/batch/start', (req, res) => {
   const retryFailedOnly = Boolean(req.body?.retryFailedOnly);
-  // Start asynchronously so SSE streams real-time progress
   manager.startBatch(retryFailedOnly).catch((err) => {
     console.error('Batch execution error:', err);
   });
@@ -278,10 +273,33 @@ app.post('/api/batch/zip', async (_req, res) => {
   }
 });
 
+app.post('/api/batch/export-zip', async (req, res) => {
+  try {
+    const format = req.body?.format === 'svg' ? 'svg' : req.body?.format === 'eps' ? 'eps' : null;
+    if (!format) {
+      res.status(400).json({ error: 'Format must be "svg" or "eps".' });
+      return;
+    }
+    const jobIds = Array.isArray(req.body?.jobIds) ? req.body.jobIds.map(String) : undefined;
+    const { zipPath, fileCount } = await manager.createFormatZip(format, jobIds);
+    res.json({
+      zipPath,
+      fileCount,
+      downloadUrl: `/api/batches/${manager.batchId}/files/Batch_Summary/${encodeURIComponent(path.basename(zipPath))}`,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+  }
+});
+
 app.post('/api/batch/open-folder', (_req, res) => {
   const dir = manager.dirs?.root ?? baseOutputDir;
   if (process.platform === 'win32') {
-    exec(`explorer.exe "${dir}"`);
+    execFile('explorer.exe', [dir]);
+  } else if (process.platform === 'darwin') {
+    execFile('open', [dir]);
+  } else {
+    execFile('xdg-open', [dir]);
   }
   res.json({ opened: dir });
 });
@@ -314,7 +332,6 @@ app.get('/api/batches/:batchId/files/:folder/:filename', (req, res) => {
   }
 });
 
-// Serve built production UI
 if (existsSync(distDir)) {
   app.use(express.static(distDir, { dotfiles: 'allow' }));
   app.get(/^\/(?!api\/).*/, (_req, res) => {
@@ -327,11 +344,17 @@ app.listen(PORT, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${PORT}`;
   console.log(`\n  VectorForge server ready at ${url}`);
   console.log(`  Output directory: ${baseOutputDir}\n`);
-  if (process.argv.includes('--open') && process.platform === 'win32') {
-    const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-    const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
-    if (existsSync(edge)) exec(`"${edge}" --app=${url}`);
-    else if (existsSync(chrome)) exec(`"${chrome}" --app=${url}`);
-    else exec(`start "" "${url}"`);
+  if (process.argv.includes('--open')) {
+    if (process.platform === 'win32') {
+      const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
+      const chrome = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+      if (existsSync(edge)) execFile(edge, [`--app=${url}`]);
+      else if (existsSync(chrome)) execFile(chrome, [`--app=${url}`]);
+      else execFile('cmd.exe', ['/c', 'start', '', url]);
+    } else if (process.platform === 'darwin') {
+      execFile('open', [url]);
+    } else {
+      execFile('xdg-open', [url]);
+    }
   }
 });

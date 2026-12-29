@@ -39,36 +39,36 @@ export type UpscaleMode = 'auto' | 'off' | '2x' | '4x';
 export type TraceResolutionMode = 'ultra-4k' | 'native' | '2560' | '1920';
 
 export interface VectorizationSettings {
-  presetId: string; // e.g. 'vm_0' .. 'vm_9' | 'custom'
+  presetId: string; // 'vm_0' .. 'vm_9' | 'custom' | 'auto'
   detailLevel: DetailLevel;
-  traceResolution: TraceResolutionMode; // default 'ultra-4k' (up to 4096px)
-  autoUpscale: UpscaleMode; // default 'auto' (4x <= 350px, 2x <= 750px)
-  edgeSharpen: number; // 0..100 (pre-trace crispness recovery for low-res/blurry art)
+  traceResolution: TraceResolutionMode;
+  autoUpscale: UpscaleMode;
+  edgeSharpen: number; // 0..100
   antiAliased: boolean;
   antiAliasingRejection: number; // 0..100
   paletteMode: PaletteMode;
   colorCount: number; // 2..64
-  costPerColor: number; // MDL penalty inspired by PaletteFinder::cost_per_color (0.05..0.5)
+  costPerColor: number; // 0.05..0.5
   noiseReduction: number; // 0..3
   clusterColors: boolean;
   detectSharpCorners: boolean;
-  cornerAngleThresholdDeg: number; // e.g. 55..135 deg
+  cornerAngleThresholdDeg: number; // 55..135
   contourSmoothness: number; // 0..100
   bezierErrorTolerance: number; // px (0.15..6.0)
   nodeReduction: number; // 0..100
-  minSpeckleArea: number; // pixels (0..500)
-  lineArtBoost: boolean; // adaptive crisp thresholding for monochrome/sketch/ink line art
+  minSpeckleArea: number; // px (0..500)
+  lineArtBoost: boolean;
   flattenMode: FlattenMode;
-  flattenCustomColor: string; // hex
+  flattenCustomColor: string;
   removeBackground: boolean;
   backgroundTolerance: number; // 0..100
-  stackMode: StackMode; // 'cutout' vs 'stacked' (cake_stack_mode)
+  stackMode: StackMode;
   strokeBoundaries: boolean;
   groupByColor: boolean;
   epsProfile: EpsProfile;
   epsColorMode: EpsColorMode;
   epsCompactMacros: boolean;
-  artboardScale: number; // multiplier for EPS pt dimensions
+  artboardScale: number;
 }
 
 export interface SheetLayoutSettings {
@@ -101,7 +101,7 @@ export interface ImageAnalysis {
   entropy: number;
   noiseScore: number; // 0..100
   edgeDensity: number; // 0..100
-  gradientRatio: number; // 0..100 (helps detect anti-aliasing / photos)
+  gradientRatio: number; // 0..100
   detectedAntiAliased: boolean;
   backgroundHex: string | null;
   category: ImageCategory;
@@ -124,7 +124,7 @@ export interface QualityMetrics {
   epsSizeBytes: number;
   edgeQualityScore: number; // 0..100
   paletteQualityScore: number; // 0..100
-  renderingSimilarityScore: number | null; // 0..100 (100 - normalized RMSE)
+  renderingSimilarityScore: number | null; // 0..100
   rmse: number | null;
   tracingDurationMs: number;
 }

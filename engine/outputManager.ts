@@ -160,3 +160,28 @@ export async function createBatchZipBackup(dirs: BatchDirectories, batchId: stri
   });
   return zipPath;
 }
+
+export async function createBatchFormatZip(
+  dirs: BatchDirectories,
+  batchId: string,
+  format: 'eps' | 'svg',
+  files: Array<{ filePath: string; entryName: string }>,
+): Promise<string> {
+  if (files.length === 0) {
+    throw new Error(`No ${format.toUpperCase()} files available to export.`);
+  }
+  const suffix = format.toUpperCase();
+  const zipPath = path.join(dirs.summaryDir, `${batchId}_${suffix}_${Date.now()}.zip`);
+  await new Promise<void>((resolve, reject) => {
+    const output = createWriteStream(zipPath);
+    const archive = archiver('zip', { zlib: { level: 6 } });
+    output.on('close', () => resolve());
+    archive.on('error', (err) => reject(err));
+    archive.pipe(output);
+    for (const file of files) {
+      archive.file(file.filePath, { name: file.entryName });
+    }
+    archive.finalize();
+  });
+  return zipPath;
+}

@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import sharp from 'sharp';
@@ -13,19 +13,46 @@ let cachedGsVersion: string | null = null;
 
 export function findGhostscriptPath(): string | null {
   if (cachedGsPath !== undefined) return cachedGsPath;
-  const localAppData = process.env.LOCALAPPDATA || '';
-  const candidates = [
-    path.join(localAppData, 'Programs', 'gs', 'gs10.08.1', 'bin', 'gswin64c.exe'),
-    'C:\\Program Files\\gs\\gs10.08.1\\bin\\gswin64c.exe',
-    'C:\\Program Files\\gs\\gs10.05.0\\bin\\gswin64c.exe',
-    'C:\\Program Files\\gs\\gs10.04.0\\bin\\gswin64c.exe',
-  ];
-  // Also dynamically scan Programs\gs if present
-  for (const base of [path.join(localAppData, 'Programs', 'gs'), 'C:\\Program Files\\gs']) {
-    if (existsSync(base)) {
-      // candidate check happens below synchronously; we'll check exact paths first
+  const candidates: string[] = [];
+
+  if (process.platform === 'win32') {
+    const localAppData = process.env.LOCALAPPDATA || '';
+    const programFiles = process.env.ProgramFiles || 'C:\\Program Files';
+    const gsBases = [
+      localAppData ? path.join(localAppData, 'Programs', 'gs') : '',
+      path.join(programFiles, 'gs'),
+    ].filter(Boolean);
+
+    // Check installed Ghostscript versions (newest first)
+    for (const base of gsBases) {
+      if (existsSync(base)) {
+        try {
+          const versions = readdirSync(base)
+            .filter((name) => /^gs/i.test(name))
+            .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+          for (const ver of versions) {
+            candidates.push(path.join(base, ver, 'bin', 'gswin64c.exe'));
+            candidates.push(path.join(base, ver, 'bin', 'gswin32c.exe'));
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      if (dir) {
+        candidates.push(path.join(dir, 'gswin64c.exe'));
+        candidates.push(path.join(dir, 'gswin32c.exe'));
+      }
+    }
+  } else {
+    candidates.push('/opt/homebrew/bin/gs', '/usr/local/bin/gs', '/usr/bin/gs', '/bin/gs');
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      if (dir) candidates.push(path.join(dir, 'gs'));
     }
   }
+
   for (const c of candidates) {
     if (c && existsSync(c)) {
       cachedGsPath = c;
@@ -79,7 +106,7 @@ export function scanEpsContent(epsText: string): {
     ? [Number(bbMatch[1]), Number(bbMatch[2]), Number(bbMatch[3]), Number(bbMatch[4])]
     : null;
 
-  // Strip comment lines before operator scan so comments don't trigger false positives
+  // Ignore comment lines so they don't trigger false positives
   const codeOnly = epsText
     .split(/\r?\n/)
     .filter((line) => !line.trimStart().startsWith('%'))
@@ -195,7 +222,6 @@ export async function runEpsPreflight(params: {
   const h = scan.boundingBox ? scan.boundingBox[3] - scan.boundingBox[1] : 0;
   const area = w * h;
 
-  // 1. EPS header & structure
   if (scan.hasHeader && scan.hasEof) {
     checks.push({
       code: 'EPS_HEADER',
@@ -209,7 +235,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'EPS_HEADER', label: 'EPSF-3.0 Header & EOF', status: 'fail', detail: msg });
   }
 
-  // 2. BoundingBox / Artboard
   if (scan.boundingBox && w > 0 && h > 0) {
     checks.push({
       code: 'BBOX',
@@ -223,7 +248,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'BBOX', label: 'Artboard / BoundingBox', status: 'fail', detail: msg });
   }
 
-  // 3. Pure-vector check (no embedded raster)
   const hasEmbeddedRaster = scan.rasterOperatorsFound.length > 0;
   if (!hasEmbeddedRaster) {
     checks.push({
@@ -238,7 +262,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'NO_RASTER', label: 'Pure Vector (No Embedded Raster)', status: 'fail', detail: msg });
   }
 
-  // 4. Transparency check
   const hasTransparencyOps = scan.transparencyOpsFound.length > 0;
   if (!hasTransparencyOps) {
     checks.push({
@@ -253,7 +276,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'NO_TRANSPARENCY', label: 'No Unsupported Transparency', status: 'warn', detail: msg });
   }
 
-  // 4b. Numeric coordinate sanity (no NaN / Infinity / null corruptions)
   const hasBadCoords = /\b(NaN|Infinity|-Infinity|undefined|null)\b/.test(epsText);
   if (!hasBadCoords) {
     checks.push({
@@ -268,7 +290,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'COORD_SANITY', label: 'Coordinate Integrity', status: 'fail', detail: msg });
   }
 
-  // 5. File size check (Adobe Stock EPS max 45 MB)
   const maxBytes = 45 * 1024 * 1024;
   if (stat.size <= maxBytes && stat.size > 100) {
     checks.push({
@@ -287,7 +308,6 @@ export async function runEpsPreflight(params: {
     checks.push({ code: 'FILE_SIZE', label: 'EPS File Size', status: 'fail', detail: msg });
   }
 
-  // 6. Adobe Stock Artboard sizing check (configurable by profile!)
   if (profile === 'adobe-stock-standalone') {
     if (area < 150000) {
       const msg = `Small artboard (${w}×${h} pt = ${(area / 1000).toFixed(0)}k pt²). Consider increasing Artboard Scale for Adobe Stock (typical >= 4 MP / 1500×1000+ pt or 15 MP artboard).`;
@@ -313,7 +333,6 @@ export async function runEpsPreflight(params: {
     });
   }
 
-  // 7. Complexity & node count check
   const nodeWarnThreshold = profile === 'adobe-stock-icon-sheet' ? 85000 : 35000;
   if (pathCount === 0) {
     const msg = 'EPS contains zero vector paths.';
@@ -332,13 +351,11 @@ export async function runEpsPreflight(params: {
     });
   }
 
-  // 8. Photo warning advisory
   if (isPhotoWarning) {
     warnings.push(isPhotoWarning);
     checks.push({ code: 'PHOTO_WARNING', label: 'Asset Suitability Advisory', status: 'warn', detail: isPhotoWarning });
   }
 
-  // 9. Real Ghostscript syntax + render verification
   let epsSyntaxValid = scan.hasHeader && scan.hasEof;
   let renderedPreviewPath: string | null = null;
   if (ghostscriptAvailable) {

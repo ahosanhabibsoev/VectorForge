@@ -93,7 +93,7 @@ export async function analyzeImage(filePath: string): Promise<ImageAnalysis> {
   const colorCounts = new Map<number, number>();
   let transparentCount = 0;
   let edgePixels = 0;
-  let midGradientPixels = 0; // pixels with moderate gradient (anti-aliasing / smooth shading indicator)
+  let midGradientPixels = 0;
   let noiseAccum = 0;
   let borderR = 0;
   let borderG = 0;
@@ -110,7 +110,7 @@ export async function analyzeImage(filePath: string): Promise<ImageAnalysis> {
     if (a < 24) {
       transparentCount++;
     } else {
-      // Quantize mildly (5-bit per channel) for color diversity estimate
+      // 5-bit per channel quantization for color diversity estimate
       const key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
       colorCounts.set(key, (colorCounts.get(key) ?? 0) + 1);
     }
@@ -169,16 +169,13 @@ export async function analyzeImage(filePath: string): Promise<ImageAnalysis> {
     return n > 0 && satSum / n < 14;
   })();
 
-  // Detect anti-aliasing: significant moderate-gradient transition pixels near sharp edges
   const detectedAntiAliased = gradientRatio > 3.5 || format === 'jpeg' || format === 'jpg';
 
-  // Dominant border background color
   let backgroundHex: string | null = null;
   if (borderCount > 0 && transparentPixelRatio < 0.1) {
     backgroundHex = rgbToHex(borderR / borderCount, borderG / borderCount, borderB / borderCount);
   }
 
-  // Classify image category cleanly
   let category: ImageCategory = 'Mixed Artwork';
   let recommendedWarning: string | undefined;
 
@@ -200,7 +197,6 @@ export async function analyzeImage(filePath: string): Promise<ImageAnalysis> {
     category = 'Mixed Artwork';
   }
 
-  // Generate thumbnail data URL for fast UI preview
   const thumbBuf = await sharp(filePath)
     .resize(240, 240, { fit: 'inside', withoutEnlargement: true })
     .png({ compressionLevel: 6 })
@@ -268,7 +264,6 @@ export function detectDuplicatesAndSimilarity(jobs: VectorJob[]): DuplicateMatch
             hammingDistance: dist,
           });
         } else if (dist <= 6) {
-          // Conservative threshold so similar-but-different designs aren't flagged harshly
           usedPairs.add(pairKey);
           groups.push({
             groupId: `dup_${crypto.randomBytes(4).toString('hex')}`,
