@@ -162,7 +162,15 @@ export default function App() {
       {/* Top Bar */}
       <header className="topbar">
         <div className="brand">
-          <div className="brand-logo">VF</div>
+          <div className="brand-logo" style={{ padding: 0, overflow: 'hidden', background: 'transparent' }}>
+            <svg viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ width: '100%', height: '100%', display: 'block' }} aria-hidden="true">
+              <rect width="64" height="64" fill="#000000"/>
+              <rect x="2" y="2" width="60" height="60" stroke="#FFFFFF" strokeOpacity="0.25" strokeWidth="2"/>
+              <path d="M32 10L51 21V43L32 54L13 43V21L32 10Z" stroke="#FFFFFF" strokeWidth="3.5" strokeLinejoin="miter"/>
+              <path d="M32 21L41 26.5V37.5L32 43L23 37.5V26.5L32 21Z" fill="#D71921"/>
+              <rect x="29" y="29" width="6" height="6" fill="#FFFFFF"/>
+            </svg>
+          </div>
           <div>
             <div className="brand-title">VectorForge <span style={{ fontSize: 10, color: '#38bdf8', fontWeight: 600 }}>ADOBE STOCK EPS EDITION</span></div>
             <div className="brand-sub">
