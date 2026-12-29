@@ -3,6 +3,8 @@
 **VectorForge** is an offline, open-source smart raster-to-vector desktop/web application built with **TypeScript, React, Express, Sharp, and Ghostscript**. It converts PNG, JPG, JPEG, and WebP artwork into **pure-vector, editable SVG masters and Adobe Stock–ready EPSF-3.0 files** — either individually in bulk (**Mode A**) or arranged on a single editable vector sheet (**Mode B**).
 
 ![VectorForge Demo](public/example.png)
+![VectorForge Demo](public/example2.png)
+
 
 ---
 
